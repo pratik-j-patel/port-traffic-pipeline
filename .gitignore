@@ -1,0 +1,22 @@
+# --- Secrets: never commit these ---
+.env
+.env.*
+!.env.example
+
+# --- Data: lives on disk only, never in git ---
+data/
+*.csv
+*.parquet
+*.zip
+*.gz
+
+# --- Python ---
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# --- Mac / editors ---
+.DS_Store
+.vscode/
+.idea/
