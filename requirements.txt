@@ -1,3 +1,4 @@
 # Only what the code uses today. Add a package in the step that first needs it.
 pandas==3.1.2
 jupyter==1.1.1
+matplotlib==3.11.2
