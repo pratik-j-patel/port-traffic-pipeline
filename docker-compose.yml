@@ -1,0 +1,42 @@
+# Local message broker for the replay.
+#   docker compose up -d      start
+#   docker compose stop       stop, keep the messages
+#   docker compose down -v    remove everything, including the messages
+name: port-traffic
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v26.3.2
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container # single-machine settings, not for production
+      - --smp=1 # one CPU core
+      - --memory=1G # leaves room for Spark on a 16 GB laptop
+      # Two addresses for the same broker: other containers use redpanda:9092,
+      # programs running directly on the laptop use localhost:19092.
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "127.0.0.1:19092:19092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --exit-when-healthy"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  # Web page for looking at topics and messages: http://localhost:8090
+  console:
+    image: redpandadata/console:v3.15.0
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "127.0.0.1:8090:8080"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+volumes:
+  redpanda-data:

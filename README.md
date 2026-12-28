@@ -2,7 +2,7 @@
 
 A streaming pipeline that replays the 2021 LA / Long Beach port congestion from US AIS ship-position data.
 
-**Status:** under construction (step 3 of 12: data download).
+**Status:** under construction (step 4 of 12: replay into Redpanda).
 
 Planned flow: replay producer → Redpanda (Kafka) → Spark Structured Streaming → Snowflake → dbt → Streamlit + vector search.
 
@@ -42,3 +42,22 @@ NOAA's files have hours with few or no positions for this area. Times are UTC an
 | Dec 16 14:00 | Dec 16 19:00 |
 
 August 1 has no rows in the box at all, so the replay starts on August 2. This list comes from checking the days with unusually low row counts, so shorter gaps may exist on other days. A ship that goes silent during a gap has not necessarily left.
+
+## Replay the data
+
+Redpanda is a message broker that speaks the Kafka protocol. It runs in Docker:
+
+```bash
+docker compose up -d --wait
+docker compose exec redpanda rpk topic create ais.positions -p 3 -c retention.bytes=1000000000
+python scripts/replay_producer.py 2021-10-15 --speed 60
+```
+
+The producer sorts each day by time and sends one JSON message per ship position to the topic `ais.positions`. At speed 60, one real second covers one minute of 2021; `--speed 0` sends without waiting. The message key is the ship's ID (MMSI), so each ship's positions stay in order.
+
+Messages can be browsed at http://localhost:8090. Replaying a day twice puts its positions in the topic twice; to start clean, delete the topic and create it again:
+
+```bash
+docker compose exec redpanda rpk topic delete ais.positions
+docker compose exec redpanda rpk topic create ais.positions -p 3 -c retention.bytes=1000000000
+```
