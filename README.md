@@ -2,7 +2,7 @@
 
 A streaming pipeline that replays the 2021 LA / Long Beach port congestion from US AIS ship-position data.
 
-**Status:** under construction (step 4 of 12: replay into Redpanda).
+**Status:** under construction (step 5 of 12: fault injection in the replay).
 
 Planned flow: replay producer → Redpanda (Kafka) → Spark Structured Streaming → Snowflake → dbt → Streamlit + vector search.
 
@@ -61,3 +61,20 @@ Messages can be browsed at http://localhost:8090. Replaying a day twice puts its
 docker compose exec redpanda rpk topic delete ais.positions
 docker compose exec redpanda rpk topic create ais.positions -p 3 -c retention.bytes=1000000000
 ```
+
+### Add faults on purpose
+
+NOAA's files are already cleaned, so they don't show the mess of a live feed. The producer can add it:
+
+```bash
+python scripts/replay_producer.py 2021-10-15 --speed 0 --drop 0.05 --duplicate 0.05 --late 0.05
+```
+
+| Setting | What it does |
+|---|---|
+| `--drop 0.05` | about 5% of positions are never sent |
+| `--duplicate 0.05` | about 5% are sent twice |
+| `--late 0.05` | about 5% are sent late, by up to `--max-delay` minutes of ship time (default 10) |
+| `--seed 1` | the same seed picks the same faults again |
+
+All faults are off by default. A late position keeps its original timestamp, so it arrives after newer ones. The run ends by printing how many of each fault it caused, which gives the Spark job exact numbers to be checked against. Faults are picked at random, one position at a time, so this does not imitate a radio outage that silences a whole area.
