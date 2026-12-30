@@ -64,7 +64,7 @@ pip install -r requirements.txt
 cp scripts/check_secrets.sh .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 ```
 
-The last line installs a check that stops a commit if it contains a secret or a data file. Data files go in `data/` and are never committed.
+The last line installs a check that stops a commit if it contains a secret or a data file. Data files go in `data/` and are never committed. The only exception is `dashboard/saved/`, the results behind the dashboard.
 
 ### Get the data
 
@@ -299,22 +299,30 @@ The check for doubled positions fails with 1,000 results and the tables built fr
 
 ### Dashboard
 
+The results behind the dashboard are saved in this repo, so it runs without Snowflake or any of the steps above:
+
 ```bash
+pip install -r dashboard/requirements.txt
 python -m streamlit run dashboard/app.py
 ```
 
-The page opens at http://localhost:8501. It shows an animated map of the ships and the charts that explain what happened to the queue.
+The page opens at http://localhost:8501. It shows an animated map of the ships and the charts that explain what happened to the queue. After loading new data into Snowflake, save the results again:
+
+```bash
+python dashboard/data.py
+```
 
 | File | What it does |
 |---|---|
 | `dashboard/app.py` | the page: text, numbers and the order of things |
-| `dashboard/data.py` | queries on the dbt tables, and the packing of ship positions for the map |
+| `dashboard/data.py` | queries on the dbt tables, saving their results, and the packing of ship positions for the map |
+| `dashboard/saved/` | the saved results, about 5 MB |
 | `dashboard/charts.py` | the charts, made with Altair |
 | `dashboard/ship_map/` | the map: plain JavaScript on a canvas, no libraries |
 
 - **The map runs in the browser.** Python sends every ship's positions once, as a compact block of about 3.5 MB. After that no server is involved, so it can redraw 60 times a second.
 - **Positions are thinned in dbt.** A moving ship keeps one position every 30 minutes, or every 10 near the port, and a stopped ship one every 6 hours. The map draws straight lines in between, so a path can cut a corner.
-- **Snowflake is asked once.** The period is over and the data does not change, so query results are kept on disk. After loading new data, clear them with `python -m streamlit cache clear`.
+- **Saved results instead of live queries.** The period is over and the data does not change, so the page reads files. It opens faster, costs nothing to run, and keeps working when the warehouse is off. The tradeoff is that new data only shows after saving again.
 - **The official queue** is typed in from news articles that quote the Marine Exchange of Southern California. The sources are linked on the page.
 
 ## Sources

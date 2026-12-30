@@ -1,7 +1,10 @@
 """Everything the dashboard reads: queries on the dbt tables, and the data for the map.
 
-The period is fixed (Aug 2 to Dec 31, 2021), so each query runs once and its result is kept on disk.
-Opening the dashboard again does not start the Snowflake warehouse.
+The period is over (Aug 2 to Dec 31, 2021), so the results do not change. They are saved in dashboard/saved/,
+and the dashboard reads those files. It needs no Snowflake account, and works when the warehouse is off.
+
+After loading new data, save the results again, from the repo folder:
+    python dashboard/data.py
 """
 
 import json
@@ -10,12 +13,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import snowflake.connector
 import streamlit as st
-from cryptography.hazmat.primitives import serialization
-from dotenv import load_dotenv
 
 REPO = Path(__file__).resolve().parent.parent
+SAVED = Path(__file__).resolve().parent / "saved"
 
 BOX = [-125.0, 30.5, -117.5, 34.5]  # west, south, east, north: the area kept by download_filter.py
 ACTIVITIES = {"moving": 0, "anchorage": 1, "harbor": 2, "open sea": 3, "other port": 4}  # same order in map.js
@@ -36,62 +37,18 @@ OFFICIAL_COUNTS = pd.DataFrame(
 ).astype({"day": "datetime64[us]"})
 
 
-# ---------------------------------------------------------------- Snowflake
+# ---------------------------------------------------------------- Queries
 
-
-def private_key() -> bytes:
-    """The sign-in key: from Streamlit's secret store when hosted, otherwise from the file named in .env."""
-    if "SNOWFLAKE_PRIVATE_KEY" in os.environ:
-        pem = os.environ["SNOWFLAKE_PRIVATE_KEY"].encode()
-    else:
-        pem = Path(os.environ["SNOWFLAKE_PRIVATE_KEY_FILE"]).expanduser().read_bytes()
-    key = serialization.load_pem_private_key(pem, None)  # None: the key file has no passphrase
-    return key.private_bytes(
-        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-    )
-
-
-def connect():
-    """Sign in with the same user as the load script and dbt."""
-    load_dotenv(REPO / ".env")
-    return snowflake.connector.connect(
-        account=os.environ["SNOWFLAKE_ACCOUNT"],
-        user="PORT_TRAFFIC_USER",
-        private_key=private_key(),
-        role="PORT_TRAFFIC_ROLE",
-        warehouse="PORT_TRAFFIC_WH",
-        database="PORT_TRAFFIC",
-        schema="ANALYTICS",
-        session_parameters={"TIMEZONE": "UTC"},
-        enable_server_session_keep_alive_auto_detection=False,
-    )
-
-
-@st.cache_data(persist="disk", show_spinner="Reading from Snowflake…")
-def query(sql: str) -> pd.DataFrame:
-    """Run one query. The same query is only sent to Snowflake once."""
-    with connect() as connection, connection.cursor() as cursor:
-        rows = cursor.execute(sql).fetchall()
-        table = pd.DataFrame(rows, columns=[column[0].lower() for column in cursor.description])
-    for name in table.columns:  # Snowflake's exact numbers arrive as Decimal objects
-        if table[name].dtype == object and name.endswith(("hours", "_m", "lat", "lon", "days")):
-            table[name] = table[name].astype(float)
-    return table
-
-
-def queue() -> pd.DataFrame:
-    """Ships in each kind of stop, per hour."""
-    return query("""
+QUERIES = {
+    # Ships in each kind of stop, per hour. The first day is left out: it has only half its hours.
+    "queue": """
         select snapshot_at, ships_waiting, ships_drifting, ships_docked, ships_heard
         from fct_queue_snapshot
-        where snapshot_at >= '2021-08-03'  -- the first day has only half its hours
+        where snapshot_at >= '2021-08-03'
         order by snapshot_at
-    """)
-
-
-def port_calls() -> pd.DataFrame:
-    """Visits that reached a dock and whose arrival is in the data, so the wait is complete."""
-    return query("""
+    """,
+    # Visits that reached a dock and whose arrival is in the data, so the wait is complete.
+    "port_calls": """
         select calls.mmsi, vessels.vessel_name, vessels.category, vessels.length_m,
                calls.arrived_at, calls.docked_at, calls.anchor_hours, calls.drift_hours,
                calls.wait_hours, calls.berth_hours, calls.is_finished
@@ -99,22 +56,16 @@ def port_calls() -> pd.DataFrame:
         join dim_vessel as vessels on vessels.mmsi = calls.mmsi
         where calls.saw_arrival and calls.docked_at is not null
         order by calls.docked_at
-    """)
-
-
-def drifting_spots() -> pd.DataFrame:
-    """Where ships were standing still at sea: one point per ship every 6 hours."""
-    return query("""
-        select mmsi, event_time, lat, lon
+    """,
+    # Where ships were standing still at sea: one point per ship every 6 hours.
+    "drifting_spots": """
+        select mmsi, event_time, round(lat, 4) as lat, round(lon, 4) as lon
         from fct_ship_track
         where activity = 'open sea'
         order by mmsi, event_time
-    """)
-
-
-def pipeline_counts() -> pd.Series:
-    """How many rows each part of the pipeline handled."""
-    return query("""
+    """,
+    # How many rows each part of the pipeline handled.
+    "pipeline_counts": """
         select
             (select sum(sent) from raw.run_log) as sent,
             (select sum(duplicates) from raw.run_log) as duplicates,
@@ -124,7 +75,55 @@ def pipeline_counts() -> pd.Series:
             (select count(*) from raw.state_changes) as state_changes,
             (select count(*) from fct_port_call) as port_calls,
             (select count(*) from fct_ship_track) as track_points
-    """).iloc[0]
+    """,
+    # What the map draws. Four decimals are about 10 meters.
+    "ship_track": """
+        select mmsi, event_time, round(lat, 4) as lat, round(lon, 4) as lon, heading_degrees, activity
+        from fct_ship_track
+        order by mmsi, event_time
+    """,
+    "vessels": """
+        select mmsi, vessel_name, category, length_m, width_m
+        from dim_vessel
+        where is_big_ship
+        order by mmsi
+    """,
+}
+
+
+@st.cache_data(show_spinner=False)
+def read(name: str) -> pd.DataFrame:
+    """One saved result."""
+    return pd.read_parquet(SAVED / f"{name}.parquet")
+
+
+def save_all() -> None:
+    """Run every query on Snowflake and save the results."""
+    import snowflake.connector  # only needed here, not to show the dashboard
+    from dotenv import load_dotenv
+
+    load_dotenv(REPO / ".env")
+    SAVED.mkdir(exist_ok=True)
+    with snowflake.connector.connect(  # the same user as the load script and dbt
+        account=os.environ["SNOWFLAKE_ACCOUNT"],
+        user="PORT_TRAFFIC_USER",
+        private_key_file=os.path.expanduser(os.environ["SNOWFLAKE_PRIVATE_KEY_FILE"]),
+        role="PORT_TRAFFIC_ROLE",
+        warehouse="PORT_TRAFFIC_WH",
+        database="PORT_TRAFFIC",
+        schema="ANALYTICS",
+        session_parameters={"TIMEZONE": "UTC"},
+        enable_server_session_keep_alive_auto_detection=False,
+    ) as connection, connection.cursor() as cursor:
+        for name, sql in QUERIES.items():
+            rows = cursor.execute(sql).fetchall()
+            table = pd.DataFrame(rows, columns=[column[0].lower() for column in cursor.description])
+            for column in table.columns:  # Snowflake's exact numbers arrive as Decimal objects
+                if table[column].dtype == object and column.endswith(("hours", "_m", "lat", "lon")):
+                    table[column] = table[column].astype(float)
+            path = SAVED / f"{name}.parquet"
+            table.to_parquet(path, index=False, compression="zstd")
+            print(f"{name}: {len(table):,} rows, {path.stat().st_size / 1e6:.1f} MB")
 
 
 # ---------------------------------------------------------------- The map
@@ -158,16 +157,11 @@ def pack_track() -> dict:
 
     As text (JSON) the same data would be about five times larger. map.js unpacks it.
     """
-    hours = queue()
+    hours = read("queue")
     start = hours["snapshot_at"].iloc[0]
-    track = query("""
-        select mmsi, event_time, lat, lon, heading_degrees, activity
-        from fct_ship_track
-        order by mmsi, event_time
-    """)
+    track = read("ship_track")
     track = track[track["event_time"] >= start].reset_index(drop=True)
-    vessels = query("select mmsi, vessel_name, category, length_m, width_m from dim_vessel where is_big_ship")
-    vessels = vessels.set_index("mmsi")
+    vessels = read("vessels").set_index("mmsi")
 
     heading = pd.to_numeric(track["heading_degrees"]) // 2  # 0 to 179 fits in one byte
     columns = [
@@ -209,3 +203,7 @@ def pack_track() -> dict:
             "docked": hours["ships_docked"].astype(int).tolist(),
         },
     }
+
+
+if __name__ == "__main__":
+    save_all()

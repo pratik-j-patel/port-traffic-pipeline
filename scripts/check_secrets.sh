@@ -12,6 +12,7 @@ for f in $STAGED; do
     .env.example) ;;  # the template with fake values is allowed
     .env|.env.*|*/.env|*/.env.*)
       echo "BLOCKED: $f looks like a secrets file"; FAILED=1 ;;
+    dashboard/saved/*.parquet) ;;  # the dashboard's saved results are meant to be public
     *.csv|*.parquet|*.zip|*.gz)
       echo "BLOCKED: $f looks like a data file"; FAILED=1 ;;
   esac

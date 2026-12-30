@@ -64,7 +64,7 @@ st.html("""<style>
     [data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
 </style>""")
 
-hours, calls = data.queue(), data.port_calls()
+hours, calls = data.read("queue"), data.read("port_calls")
 total = hours["ships_waiting"] + hours["ships_drifting"]
 peak_time = hours.loc[total.idxmax(), "snapshot_at"]
 before, after = median_days(calls, "2021-11-01", "2021-12-01"), median_days(calls, "2021-12-13", "2022-01-01")
@@ -125,7 +125,7 @@ with right:
 
 st.header("Where the overflow went", divider="gray")
 st.markdown("The anchorage filled up at about 50 ships. The others had to drift at sea, first near the port, and by December much farther out. Each dot is one ship on one day.")
-st.altair_chart(charts.drift_maps(data.drifting_spots(), json.loads((MAP_FOLDER / "coast.json").read_text())), theme=None)
+st.altair_chart(charts.drift_maps(data.read("drifting_spots"), json.loads((MAP_FOLDER / "coast.json").read_text())), theme=None)
 
 st.header("The longest waits", divider="gray")
 st.altair_chart(charts.longest_waits(calls), theme=None)
@@ -136,7 +136,7 @@ st.markdown(
     "and works out what each ship is doing, **Snowflake** stores them, and **dbt** builds and tests the tables behind this page. "
     f"The code is on [GitHub]({REPO_URL})."
 )
-counts = data.pipeline_counts()
+counts = data.read("pipeline_counts").iloc[0]
 steps = st.columns(4)
 steps[0].metric("Messages replayed", f"{counts['sent'] / 1e6:.1f} million")
 steps[1].metric("Duplicates removed", f"{counts['duplicates'] / 1e6:.1f} million", help="About 5% of messages are sent twice on purpose, to imitate a live feed.")

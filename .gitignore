@@ -10,6 +10,8 @@ data/
 *.parquet
 *.zip
 *.gz
+# The one exception: the small saved results that the dashboard shows.
+!dashboard/saved/*.parquet
 
 # --- Python ---
 .venv/
