@@ -2,7 +2,7 @@
 
 A streaming pipeline that replays the 2021 LA / Long Beach port congestion from US AIS ship-position data.
 
-**Status:** under construction (step 5 of 12: fault injection in the replay).
+**Status:** under construction (step 6 of 12: cleaning positions with Spark).
 
 Planned flow: replay producer → Redpanda (Kafka) → Spark Structured Streaming → Snowflake → dbt → Streamlit + vector search.
 
@@ -78,3 +78,34 @@ python scripts/replay_producer.py 2021-10-15 --speed 0 --drop 0.05 --duplicate 0
 | `--seed 1` | the same seed picks the same faults again |
 
 All faults are off by default. A late position keeps its original timestamp, so it arrives after newer ones. The run ends by printing how many of each fault it caused, which gives the Spark job exact numbers to be checked against. Faults are picked at random, one position at a time, so this does not imitate a radio outage that silences a whole area.
+
+## Clean the positions
+
+Spark reads the topic, cleans the positions and saves them as Parquet in `data/silver/positions/`, one folder per day of ship time. It runs in Docker, so Java and Spark don't need to be installed:
+
+```bash
+docker compose run --rm spark scripts/clean_positions.py --catch-up   # clean what is there, then stop
+docker compose run --rm spark scripts/clean_positions.py              # keep running, Ctrl+C to stop
+```
+
+The first run downloads the Spark image and the Kafka reader. The run ends by printing what happened to every message:
+
+| Line | Meaning |
+|---|---|
+| `unreadable` | not valid JSON, or no ship ID, time or location |
+| `bad_ship_id` | the ship ID (MMSI) is not nine digits starting with 2 to 7 |
+| `bad_location` | latitude or longitude outside the globe |
+| `future_time` | dated more than 5 minutes after it was sent |
+| `duplicates` | same ship, second and place as a position already seen |
+| `too_late` | more than 30 minutes of ship time behind the newest position (the watermark), so Spark no longer remembers whether it was a duplicate |
+| `saved` | written to `data/silver/positions/` |
+
+AIS uses codes such as speed 102.3 or heading 511 for "not available". Those values are blanked and the position is kept.
+
+For October 15 with the 5% faults above, 409,236 messages go in, 19,619 duplicates and 295 bad ship IDs are removed, and 389,322 positions are saved. A separate count in pandas gives the same numbers. The producer reports 19,623 duplicates. Another 12 came from repeats already in NOAA's file, and 16 were removed for their bad ship ID instead, which leaves 19,619.
+
+Spark's progress is kept in `data/checkpoints/`, so a restarted job continues where it stopped. If the topic is deleted and created again, delete the saved output and the progress with it:
+
+```bash
+rm -r data/silver data/checkpoints
+```

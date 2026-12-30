@@ -38,5 +38,28 @@ services:
       redpanda:
         condition: service_healthy
 
+  # Runs one Spark job and exits. Not started by "docker compose up":
+  #   docker compose run --rm spark scripts/clean_positions.py --catch-up
+  spark:
+    image: apache/spark:4.2.1-scala2.13-java21-python3-ubuntu
+    profiles: ["jobs"]
+    entrypoint:
+      - /opt/spark/bin/spark-submit
+      - --master=local[2] # two CPU cores
+      - --driver-memory=1500m
+      # The Kafka reader is not in the image. It is downloaded once into data/ivy.
+      - --packages=org.apache.spark:spark-sql-kafka-0-10_2.13:4.2.1
+      - --conf=spark.jars.ivy=/app/data/ivy
+      - --conf=spark.ui.showConsoleProgress=false
+      - --conf=spark.log.level=ERROR # otherwise Spark prints hundreds of start-up lines
+    working_dir: /app
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./data:/app/data
+    mem_limit: 2500m
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
 volumes:
   redpanda-data:
