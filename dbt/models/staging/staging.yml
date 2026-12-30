@@ -1,0 +1,40 @@
+models:
+  - name: stg_positions
+    description: One row per believable ship position (clean positions minus impossible jumps).
+    columns:
+      - name: mmsi
+        description: Ship ID.
+        data_tests: [not_null]
+      - name: event_time
+        data_tests: [not_null]
+      - name: lat
+        data_tests:
+          - between:
+              arguments: {low: 30.5, high: 34.5}
+      - name: lon
+        data_tests:
+          - between:
+              arguments: {low: -125, high: -117.5}
+      - name: speed_knots
+        description: Empty if the ship did not report it. 102.3 is the AIS code for "not available".
+        data_tests:
+          - between:
+              arguments: {low: 0, high: 102.2}
+
+  - name: stg_state_changes
+    description: One row each time a ship changed state.
+    data_tests:
+      - unique_together:
+          arguments:
+            columns: [mmsi, started_at]
+    columns:
+      - name: mmsi
+        data_tests: [not_null]
+      - name: state
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [moving, waiting, docked, offshore, unknown]
+      - name: started_at
+        data_tests: [not_null]

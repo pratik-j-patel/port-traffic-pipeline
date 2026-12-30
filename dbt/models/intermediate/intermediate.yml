@@ -1,0 +1,30 @@
+models:
+  - name: int_data_window
+    description: One row with the first position and the time up to which every state is settled.
+  - name: int_stops
+    description: One row per stop of a ship, with silences inside a stop closed.
+    data_tests:
+      - unique_together:
+          arguments:
+            columns: [mmsi, started_at]
+
+unit_tests:
+  - name: silence_inside_a_stop_does_not_split_it
+    model: int_stops
+    given:
+      - input: ref('stg_state_changes')
+        rows:
+          # Ship 1 goes silent at anchor, comes back at anchor, then leaves.
+          - {mmsi: 1, state: waiting, previous_state: moving, started_at: "2021-10-01 00:00:00"}
+          - {mmsi: 1, state: unknown, previous_state: waiting, started_at: "2021-10-01 05:00:00"}
+          - {mmsi: 1, state: waiting, previous_state: unknown, started_at: "2021-10-01 09:00:00"}
+          - {mmsi: 1, state: moving, previous_state: waiting, started_at: "2021-10-01 12:00:00"}
+          # Ship 2 goes silent for three days: too long to assume it stayed.
+          - {mmsi: 2, state: docked, previous_state: unknown, started_at: "2021-10-01 00:00:00"}
+          - {mmsi: 2, state: unknown, previous_state: docked, started_at: "2021-10-01 05:00:00"}
+          - {mmsi: 2, state: docked, previous_state: unknown, started_at: "2021-10-04 05:00:00"}
+    expect:
+      rows:
+        - {mmsi: 1, state: waiting, started_at: "2021-10-01 00:00:00", ended_at: "2021-10-01 12:00:00", saw_start: true}
+        - {mmsi: 2, state: docked, started_at: "2021-10-01 00:00:00", ended_at: "2021-10-01 05:00:00", saw_start: false}
+        - {mmsi: 2, state: docked, started_at: "2021-10-04 05:00:00", ended_at: null, saw_start: false}

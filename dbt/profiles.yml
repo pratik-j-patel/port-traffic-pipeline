@@ -1,0 +1,15 @@
+# How dbt signs in to Snowflake: same user and key file as scripts/load_snowflake.py.
+# dbt reads the two values from .env in the repo folder. No secrets in this file.
+port_traffic:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
+      user: PORT_TRAFFIC_USER
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_FILE') | replace('~', env_var('HOME')) }}"
+      role: PORT_TRAFFIC_ROLE
+      warehouse: PORT_TRAFFIC_WH
+      database: PORT_TRAFFIC
+      schema: ANALYTICS # dbt creates it
+      threads: 4

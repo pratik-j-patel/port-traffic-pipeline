@@ -2,7 +2,7 @@
 
 A streaming pipeline that replays the 2021 LA / Long Beach port congestion from US AIS ship-position data.
 
-**Status:** under construction (step 8 of 12: loading into Snowflake).
+**Status:** under construction (step 9 of 12: tables for analysis with dbt).
 
 In late 2021, dozens of cargo ships waited off Los Angeles and Long Beach for a place to unload. This project replays the recorded positions of those ships as if they were arriving live, and works out which ships were moving, waiting at anchor or docked.
 
@@ -146,13 +146,14 @@ Many of the bad positions are not random errors. For cargo ships and tankers, ab
 
 ## Load into Snowflake
 
-A Python script copies Spark's output into three Snowflake tables in the schema `PORT_TRAFFIC.RAW`:
+A Python script copies Spark's output into Snowflake tables in the schema `PORT_TRAFFIC.RAW`:
 
 | Table | One row per |
 |---|---|
 | `POSITIONS` | clean ship position |
 | `STATE_CHANGES` | change of state |
 | `BAD_POSITIONS` | position a ship could not have reached (these are also in `POSITIONS`) |
+| `ZONES` | zone, with its outline from `zones/zones.geojson` |
 
 ### Set up Snowflake once
 
@@ -183,3 +184,49 @@ The script uploads files to a storage area inside Snowflake, then loads them wit
 - **Checked at the end.** The row count, first time and last time in Snowflake must equal those in the files, or the script ends with an error.
 
 For October 15 with the 5% faults, the tables hold 389,322 positions, 2,001 state changes and 1,108 bad positions.
+
+## Build the analysis tables with dbt
+
+[dbt](https://docs.getdbt.com/) turns the raw tables into tables that answer questions. Each table is one SQL file in `dbt/models/`, and dbt runs them in the right order and tests them. The results go to the schema `PORT_TRAFFIC.ANALYTICS`.
+
+```bash
+cd dbt
+dbt debug   # check the connection
+dbt build   # build and test everything
+```
+
+dbt signs in with the same key file and `.env` as the load script. It must be run from the `dbt/` folder.
+
+| Table | One row per |
+|---|---|
+| `stg_positions` | believable position: clean positions minus the impossible jumps |
+| `stg_state_changes` | change of state |
+| `int_stops` | stop of a ship: waiting, docked or standing still offshore, with start and end |
+| `int_data_window` | (one row) the period in which every ship's state is settled |
+| `dim_vessel` | ship, with its latest known name, type and size |
+| `dim_zone` | zone, with its outline |
+| `fct_port_call` | visit of a cargo ship or tanker: arrived, docked, departed, hours waited, hours docked |
+| `fct_queue_snapshot` | hour: how many cargo ships and tankers were waiting, docked or stopped elsewhere |
+
+- **Silences are closed.** A ship that goes silent while waiting and is next heard still waiting made one stop, not two. This matters because NOAA's files have holes of up to 30 hours.
+- **36 hours separate two visits.** Stops less than 36 hours apart belong to the same visit. The limit has to be longer than the longest hole in the data. It is set in `dbt_project.yml`.
+- **Unseen arrivals are marked.** If a ship was already there when it was first heard, `saw_arrival` is false. Its waiting time is too short, so it should be left out of averages.
+- **The last hour is left out.** A change of state can take an hour to be confirmed, so the hourly counts stop one hour before the newest position.
+- **Holes stay visible.** `ships_heard` counts the ships that sent a position in the hour before. Near zero means the source has a hole, not that the port was empty.
+- **No history of ship details.** `dim_vessel` keeps only the latest values. On October 15, the only detail that changed during the day was the draft, for 6 of 1,030 ships.
+
+For October 15 with the 5% faults: 388,214 positions, 1,030 ships (182 cargo ships and tankers), 103 port calls and 22 hourly rows. At 22:00 UTC, 52 ships were waiting and 38 were docked. For 92 of the 103 port calls the ship was already there when the replay began, so waiting times only become meaningful with more days loaded.
+
+### Tests
+
+`dbt build` runs 38 checks on the data and 2 on the logic. The logic checks feed made-up voyages to a model and compare the result with a known answer. If a check fails, dbt stops and does not rebuild the tables that depend on it, so they keep their last good contents.
+
+To see that happen, plant a fault in Snowsight and build again:
+
+```sql
+USE ROLE PORT_TRAFFIC_ROLE;
+USE WAREHOUSE PORT_TRAFFIC_WH;
+INSERT INTO PORT_TRAFFIC.RAW.POSITIONS SELECT * FROM PORT_TRAFFIC.RAW.POSITIONS LIMIT 1000;
+```
+
+The check for doubled positions fails with 1,000 results and the tables built from positions are skipped. `python scripts/load_snowflake.py --replace`, run from the repo folder, puts the raw tables back.

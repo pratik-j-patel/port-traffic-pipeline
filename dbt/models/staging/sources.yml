@@ -1,0 +1,18 @@
+sources:
+  - name: raw
+    database: PORT_TRAFFIC
+    schema: RAW
+    description: Loaded by scripts/load_snowflake.py. All times are UTC.
+    tables:
+      - name: positions
+        description: One row per clean ship position, from clean_positions.py.
+        data_tests:
+          - unique_together:
+              arguments:
+                columns: [mmsi, event_time, lat, lon]
+      - name: state_changes
+        description: One row per change of state, from track_ships.py.
+      - name: bad_positions
+        description: Positions a ship could not have reached, from track_ships.py. They are in positions too.
+      - name: zones
+        description: The harbor and anchorage outlines from zones/zones.geojson.

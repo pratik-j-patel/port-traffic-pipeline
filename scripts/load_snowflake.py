@@ -10,6 +10,8 @@ For each table:
     3. Copy    load them into the table in one command (COPY INTO).
     4. Check   compare row count, first time and last time with the files on the laptop.
 
+The zone outlines go into a small ZONES table, replaced on every run.
+
 Each row keeps the name of its file, so running the script twice does not load anything twice.
 """
 
@@ -27,6 +29,7 @@ from dotenv import load_dotenv
 
 REPO = Path(__file__).resolve().parent.parent
 SILVER = REPO / "data" / "silver"
+ZONES_FILE = REPO / "zones" / "zones.geojson"
 
 # Snowflake table -> (Spark output folder, part of it that belongs in the table)
 TABLES = {
@@ -113,6 +116,15 @@ def copy(cursor, table: str, names: list[str]) -> None:
         """)
 
 
+def load_zones(cursor) -> None:
+    """Replace the ZONES table with the outlines in zones.geojson: one row per zone."""
+    features = json.loads(ZONES_FILE.read_text())["features"]
+    rows = [(f["properties"]["zone_name"], json.dumps(f["geometry"])) for f in features]
+    cursor.execute("CREATE OR REPLACE TABLE ZONES (zone_name VARCHAR, boundary_geojson VARCHAR)")
+    cursor.executemany("INSERT INTO ZONES VALUES (%s, %s)", rows)
+    print(f"ZONES: {len(rows)} zones")
+
+
 def measure_files(paths: list[Path]) -> tuple:
     """Row count, first time and last time, straight from the files."""
     rows, firsts, lasts = 0, [], []
@@ -163,6 +175,8 @@ def main() -> None:
             print(f"{table}: {len(new)} new files, {len(loaded[table])} already loaded", flush=True)
             upload(connection, table, [finished[table][name] for name in new])
             copy(cursor, table, new)
+
+        load_zones(cursor)
 
         results = [is_correct(cursor, table, finished[table]) for table in TABLES]
 

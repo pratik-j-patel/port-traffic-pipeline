@@ -1,0 +1,18 @@
+name: port_traffic
+version: "1.0"
+config-version: 2
+profile: port_traffic
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  # Two stops of the same ship belong to one port call if less than this many hours apart.
+  # Longer than the longest hole in NOAA's data (30 hours), so a hole does not split a visit.
+  same_visit_hours: 36
+
+models:
+  port_traffic:
+    +materialized: table
+    intermediate:
+      +materialized: view

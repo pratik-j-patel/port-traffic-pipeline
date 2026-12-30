@@ -1,0 +1,106 @@
+models:
+  - name: dim_vessel
+    description: One row per ship, with the latest known details (no history).
+    columns:
+      - name: mmsi
+        data_tests: [not_null, unique]
+      - name: category
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [cargo, tanker, other]
+      - name: is_big_ship
+        description: Cargo ship or tanker (vessel type 70 to 89).
+        data_tests: [not_null]
+
+  - name: dim_zone
+    description: The harbor and the anchorage, with their outlines.
+    columns:
+      - name: zone_name
+        data_tests:
+          - not_null
+          - unique
+          - accepted_values:
+              arguments:
+                values: [harbor, anchorage]
+
+  - name: fct_port_call
+    description: One row per visit of a cargo ship or tanker to the port.
+    columns:
+      - name: port_call_id
+        data_tests: [not_null, unique]
+      - name: mmsi
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_vessel'), field: mmsi}
+      - name: arrived_at
+        description: Start of the first stop, at anchor or at the dock.
+        data_tests: [not_null]
+      - name: docked_at
+        description: First time docked. Empty if the ship has not docked.
+      - name: departed_at
+        description: End of the last stop so far. Empty if the ship is still stopped in the port.
+      - name: wait_hours
+        description: Hours at anchor before the first docking. Waiting after a docking is not included.
+        data_tests:
+          - not_null
+          - between:
+              arguments: {low: 0}
+      - name: berth_hours
+        description: Hours docked.
+        data_tests:
+          - not_null
+          - between:
+              arguments: {low: 0}
+      - name: saw_arrival
+        description: >
+          False if the ship was already there when it was first heard. The real arrival was then earlier
+          and wait_hours is too low, so leave these visits out of averages.
+        data_tests: [not_null]
+      - name: is_finished
+        description: True once the ship has been gone long enough that another stop would be a new visit.
+        data_tests: [not_null]
+
+  - name: fct_queue_snapshot
+    description: One row per hour with the number of cargo ships and tankers in each kind of stop.
+    columns:
+      - name: snapshot_at
+        data_tests: [not_null, unique]
+      - name: ships_waiting
+        data_tests: [not_null]
+      - name: ships_docked
+        data_tests: [not_null]
+      - name: ships_stopped_elsewhere
+        description: >
+          Slower than 1 knot outside both zones. Includes ships docked at other ports such as Port
+          Hueneme, so it is not a queue by itself.
+      - name: ships_heard
+        description: Ships that sent a position in the hour before. Near zero means a hole in the source data.
+        data_tests: [not_null]
+
+unit_tests:
+  - name: port_call_waits_docks_and_comes_back
+    model: fct_port_call
+    given:
+      - input: ref('dim_vessel')
+        rows:
+          - {mmsi: 1, is_big_ship: true}
+          - {mmsi: 2, is_big_ship: false}
+      - input: ref('int_data_window')
+        rows:
+          - {settled_until: "2021-10-20 00:00:00"}
+      - input: ref('int_stops')
+        rows:
+          # Visit 1: 10 hours at anchor, docked 24 hours, back at anchor for 2 hours.
+          - {mmsi: 1, state: waiting, started_at: "2021-10-01 00:00:00", ended_at: "2021-10-01 10:00:00", saw_start: true}
+          - {mmsi: 1, state: docked, started_at: "2021-10-01 12:00:00", ended_at: "2021-10-02 12:00:00", saw_start: true}
+          - {mmsi: 1, state: waiting, started_at: "2021-10-02 14:00:00", ended_at: "2021-10-02 16:00:00", saw_start: true}
+          # Visit 2, two weeks later: straight to the dock and still there.
+          - {mmsi: 1, state: docked, started_at: "2021-10-19 18:00:00", ended_at: null, saw_start: true}
+          # A small boat, not counted.
+          - {mmsi: 2, state: docked, started_at: "2021-10-01 00:00:00", ended_at: null, saw_start: true}
+    expect:
+      rows:
+        - {port_call_id: 1-2021-10-01, arrived_at: "2021-10-01 00:00:00", docked_at: "2021-10-01 12:00:00", departed_at: "2021-10-02 16:00:00", wait_hours: 10, berth_hours: 24, is_finished: true}
+        - {port_call_id: 1-2021-10-19, arrived_at: "2021-10-19 18:00:00", docked_at: "2021-10-19 18:00:00", departed_at: null, wait_hours: 0, berth_hours: 6, is_finished: false}
