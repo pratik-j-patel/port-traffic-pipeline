@@ -2,7 +2,11 @@
 
 A streaming pipeline that replays the 2021 LA / Long Beach port congestion from US AIS ship-position data.
 
-**Status:** under construction (step 7 of 12: tracking ship states with Spark).
+**Status:** under construction (step 8 of 12: loading into Snowflake).
+
+In late 2021, dozens of cargo ships waited off Los Angeles and Long Beach for a place to unload. This project replays the recorded positions of those ships as if they were arriving live, and works out which ships were moving, waiting at anchor or docked.
+
+The data is replayed because no free live feed of ship positions was available for this project. The producer stands in for the live feed and can add late, duplicate and missing messages. Going live would mean replacing that one part.
 
 Planned flow: replay producer → Redpanda (Kafka) → Spark Structured Streaming → Snowflake → dbt → Streamlit + vector search.
 
@@ -139,3 +143,43 @@ docker compose run --rm spark scripts/test_track_ships.py         # check the ru
 For October 15 with the 5% faults, the job saves 2,001 state changes and 1,108 bad positions. At the end of the day, 51 cargo ships and tankers are waiting and 40 are docked. The crews of all 51 had set "at anchor" and of all 40 "moored", which is an independent check on the rules. Processing the same positions sorted, without Spark, gives the same 3,109 rows, and so does killing the job partway and restarting it.
 
 Many of the bad positions are not random errors. For cargo ships and tankers, about half match where the same ship was roughly 5 hours 45 minutes earlier, as if old positions were stored with a new time.
+
+## Load into Snowflake
+
+A Python script copies Spark's output into three Snowflake tables in the schema `PORT_TRAFFIC.RAW`:
+
+| Table | One row per |
+|---|---|
+| `POSITIONS` | clean ship position |
+| `STATE_CHANGES` | change of state |
+| `BAD_POSITIONS` | position a ship could not have reached (these are also in `POSITIONS`) |
+
+### Set up Snowflake once
+
+1. Run [`snowflake/setup.sql`](snowflake/setup.sql) in a Snowsight worksheet as `ACCOUNTADMIN`. It creates a spending limit of 5 credits a month, the smallest warehouse, a role limited to this project, and the tables.
+2. Make a key pair. The script signs in with the private key instead of a password. The last command prints a line of SQL with the public key; run that line in Snowsight too.
+
+    ```bash
+    mkdir -p ~/.snowflake
+    openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out ~/.snowflake/port_traffic_key.p8
+    chmod 600 ~/.snowflake/port_traffic_key.p8
+    echo "USE ROLE ACCOUNTADMIN; ALTER USER PORT_TRAFFIC_USER SET RSA_PUBLIC_KEY='$(openssl pkey -in ~/.snowflake/port_traffic_key.p8 -pubout | grep -v '^---' | tr -d '\n')';"
+    ```
+
+3. Copy `.env.example` to `.env` and fill in the account identifier.
+
+### Load
+
+```bash
+python scripts/load_snowflake.py             # load what is new
+python scripts/load_snowflake.py --replace   # empty the tables first, then load everything
+```
+
+The script uploads files to a storage area inside Snowflake, then loads them with `COPY INTO`. It loads batches of finished files when it is run, not continuously.
+
+- **Only finished files.** Spark keeps a log of the files it has finished. A job that was killed can leave extra files behind, and those are not loaded.
+- **Safe to run twice.** Each row stores the name of the file it came from, and files that are already in the table are skipped.
+- **Remade output is caught.** If Spark's output was deleted and made again, the file names change and a normal load would count everything twice. The script stops and asks for `--replace`.
+- **Checked at the end.** The row count, first time and last time in Snowflake must equal those in the files, or the script ends with an error.
+
+For October 15 with the 5% faults, the tables hold 389,322 positions, 2,001 state changes and 1,108 bad positions.
