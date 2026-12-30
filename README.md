@@ -2,7 +2,7 @@
 
 A streaming pipeline that replays the 2021 LA / Long Beach port congestion from US AIS ship-position data.
 
-**Status:** under construction (step 6 of 12: cleaning positions with Spark).
+**Status:** under construction (step 7 of 12: tracking ship states with Spark).
 
 Planned flow: replay producer → Redpanda (Kafka) → Spark Structured Streaming → Snowflake → dbt → Streamlit + vector search.
 
@@ -88,7 +88,7 @@ docker compose run --rm spark scripts/clean_positions.py --catch-up   # clean wh
 docker compose run --rm spark scripts/clean_positions.py              # keep running, Ctrl+C to stop
 ```
 
-The first run downloads the Spark image and the Kafka reader. The run ends by printing what happened to every message:
+The first run builds the Spark image (`docker/Dockerfile`) and downloads the Kafka reader. The run ends by printing what happened to every message:
 
 | Line | Meaning |
 |---|---|
@@ -104,8 +104,38 @@ AIS uses codes such as speed 102.3 or heading 511 for "not available". Those val
 
 For October 15 with the 5% faults above, 409,236 messages go in, 19,619 duplicates and 295 bad ship IDs are removed, and 389,322 positions are saved. A separate count in pandas gives the same numbers. The producer reports 19,623 duplicates. Another 12 came from repeats already in NOAA's file, and 16 were removed for their bad ship ID instead, which leaves 19,619.
 
-Spark's progress is kept in `data/checkpoints/`, so a restarted job continues where it stopped. If the topic is deleted and created again, delete the saved output and the progress with it:
+Spark's progress is kept in `data/checkpoints/`, so a restarted job continues where it stopped. If the topic is deleted and created again, delete the saved output and the progress with it, including those of the next job:
 
 ```bash
 rm -r data/silver data/checkpoints
 ```
+
+## Track the ships
+
+A second Spark job reads the clean positions and works out what each ship is doing. It saves one row per change of state in `data/silver/ship_events/`:
+
+```bash
+docker compose run --rm spark scripts/track_ships.py --catch-up   # process what is there, then stop
+docker compose run --rm spark scripts/track_ships.py              # keep running, Ctrl+C to stop
+docker compose run --rm spark scripts/test_track_ships.py         # check the rules on made-up voyages
+```
+
+| State | Meaning |
+|---|---|
+| `moving` | 1 knot or faster |
+| `waiting` | slower than 1 knot in the anchorage |
+| `docked` | slower than 1 knot in the harbor |
+| `offshore` | slower than 1 knot anywhere else |
+| `unknown` | no usable position for 60 minutes: the ship left the area, switched off its radio, or the source data has a gap |
+
+- **Speed and location only.** The status typed in by the crew is not used, because it is often out of date.
+- **30 minutes to count.** A new state is saved once it has lasted 30 minutes, dated back to when it began (`event_time`). `confirmed_at` is when the 30 minutes were up.
+- **3 knots to leave.** A stopped ship must reach 3 knots to count as moving again. Ships waiting at sea drift at 1 to 2 knots, and without this rule they switch state every hour or two.
+- **Impossible jumps.** A position that would need more than 50 knots from the last good one is ignored and saved as a `bad_position` event. If three in a row agree with each other, the ship is taken to be there after all.
+- **Late positions.** Each ship's positions are held until the 30-minute watermark has passed them, then processed in time order. The last 30 minutes of a replay therefore stay in memory until newer data arrives.
+
+`offshore` includes ships docked at other ports in the box, such as Port Hueneme, so it should not be read as a queue without a further filter.
+
+For October 15 with the 5% faults, the job saves 2,001 state changes and 1,108 bad positions. At the end of the day, 51 cargo ships and tankers are waiting and 40 are docked. The crews of all 51 had set "at anchor" and of all 40 "moored", which is an independent check on the rules. Processing the same positions sorted, without Spark, gives the same 3,109 rows, and so does killing the job partway and restarting it.
+
+Many of the bad positions are not random errors. For cargo ships and tankers, about half match where the same ship was roughly 5 hours 45 minutes earlier, as if old positions were stored with a new time.

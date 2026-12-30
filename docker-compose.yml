@@ -40,8 +40,9 @@ services:
 
   # Runs one Spark job and exits. Not started by "docker compose up":
   #   docker compose run --rm spark scripts/clean_positions.py --catch-up
+  #   docker compose run --rm spark scripts/track_ships.py --catch-up
   spark:
-    image: apache/spark:4.2.1-scala2.13-java21-python3-ubuntu
+    build: ./docker # Spark 4.2.1 plus pandas and pyarrow
     profiles: ["jobs"]
     entrypoint:
       - /opt/spark/bin/spark-submit
@@ -55,6 +56,7 @@ services:
     working_dir: /app
     volumes:
       - ./scripts:/app/scripts:ro
+      - ./zones:/app/zones:ro
       - ./data:/app/data
     mem_limit: 2500m
     depends_on:
