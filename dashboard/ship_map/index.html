@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ship map</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="map" aria-label="Animated map of ships off Los Angeles and Long Beach"></canvas>
+
+    <section id="clock">
+      <div id="date"></div>
+      <div id="hour"></div>
+      <div id="queue"><b id="queueCount">–</b><span>ships waiting for a berth</span></div>
+      <ul id="legend">
+        <li><i class="mark anchored"></i><span>At anchor</span><b id="nAnchored">–</b></li>
+        <li><i class="mark drifting"></i><span>Drifting at sea</span><b id="nDrifting">–</b></li>
+        <li><i class="mark docked"></i><span>Docked</span><b id="nDocked">–</b></li>
+        <li><i class="mark moving"></i><span>Moving</span><b id="nMoving">–</b></li>
+      </ul>
+    </section>
+
+    <nav id="views" aria-label="Zoom to">
+      <button data-view="port">The docks</button>
+      <button data-view="bay" class="on">The bay</button>
+      <button data-view="coast">The coast</button>
+      <button data-zoom="0.6" aria-label="Zoom in">+</button>
+      <button data-zoom="1.67" aria-label="Zoom out">−</button>
+    </nav>
+
+    <div id="caption" hidden></div>
+    <div id="hole" hidden>No ship data from NOAA for these hours</div>
+    <div id="tip" hidden></div>
+    <div id="credit">Ships: NOAA MarineCadastre · Coast: Overture Maps, © OpenStreetMap contributors</div>
+  </div>
+
+  <div id="controls">
+    <button id="play" aria-label="Play or pause">▶</button>
+    <div id="speeds" role="group" aria-label="Speed">
+      <button data-speed="2">2 h/s</button>
+      <button data-speed="8" class="on">8 h/s</button>
+      <button data-speed="24">1 day/s</button>
+    </div>
+    <div id="chapters" role="group" aria-label="Jump to a moment"></div>
+  </div>
+  <canvas id="timeline" tabindex="0" role="slider" aria-label="Time. Drag, or use the arrow keys"></canvas>
+  <script src="map.js"></script>
+</body>
+</html>

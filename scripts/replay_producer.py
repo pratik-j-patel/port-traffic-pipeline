@@ -7,7 +7,7 @@ Start Redpanda and create the topic first (see README), then run from the repo f
     python scripts/replay_producer.py 2021-10-15 --drop 0.05 --duplicate 0.05 --late 0.05
 
 At speed 60, one real second covers one minute of 2021, so a day takes 24 minutes.
-Running the same day twice puts its pings in the topic twice.
+Replaying the same day twice puts its pings in the topic twice.
 
 NOAA's files are already cleaned, so --drop, --duplicate and --late add the mess of a live
 feed on purpose. All are off by default, and the same --seed picks the same pings again.
@@ -91,7 +91,7 @@ def read_days(days: list[date]) -> Iterator[tuple[float, str, str]]:
 
 
 def wait_until_due(ping_time: float, first_ping: float, start: float, speed: float) -> None:
-    """Sleep until it is this ping's turn to be sent."""
+    """Sleep until this ping is due at the chosen speed."""
     if speed == 0:
         return
     due = start + (ping_time - first_ping) / speed
@@ -107,7 +107,7 @@ def send_all(messages: Iterator[tuple[float, str, str]], speed: float) -> bool:
     counts = {"confirmed": 0, "failed": 0}
 
     def on_delivery(error, message):
-        """Runs once per message. error is None when Redpanda stored it."""
+        """Count the outcome of one message. error is None when Redpanda stored it."""
         if error:
             counts["failed"] += 1
         else:

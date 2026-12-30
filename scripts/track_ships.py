@@ -186,10 +186,10 @@ def make_tracker(zones: dict[str, list]):
     """Build the function that Spark calls once per ship in every batch."""
 
     def track(key: tuple, batches: Iterator[pd.DataFrame], memory: GroupState) -> Iterator[pd.DataFrame]:
-        # 1. Bring back what we know about this ship. Spark stores it as one JSON string.
+        # 1. Restore what is remembered about this ship. Spark stores it as one JSON string.
         ship = json.loads(memory.get[0]) if memory.exists else new_ship()
 
-        # 2. Collect its new positions. There are none if Spark called because of the alarm in step 4.
+        # 2. Collect its new positions. There are none if a timeout from step 4 caused this call.
         new = []
         for rows in batches:
             seconds = rows["event_time"].astype("datetime64[s]").astype("int64")
@@ -200,17 +200,17 @@ def make_tracker(zones: dict[str, list]):
         now = memory.getCurrentWatermarkMs() // 1000
         events = catch_up_to(ship, new, now, zones)
 
-        # 4. Save the memory, and set an alarm so Spark calls again even if the ship stays silent.
-        alarms = [p["time"] for p in ship["pending"]]
+        # 4. Save the memory, and set a timeout so Spark calls again even if the ship stays silent.
+        deadlines = [p["time"] for p in ship["pending"]]
         if ship["last"]:
-            alarms.append(ship["last"]["time"] + SILENCE)
-        if alarms:
+            deadlines.append(ship["last"]["time"] + SILENCE)
+        if deadlines:
             memory.update((json.dumps(ship),))
-            memory.setTimeoutTimestamp(min(alarms) * 1000)
+            memory.setTimeoutTimestamp(min(deadlines) * 1000)
         elif memory.exists:
             memory.remove()  # silent ship, nothing left to remember
 
-        # 5. Hand the changes back to Spark.
+        # 5. Return the changes as rows.
         if events:
             table = pd.DataFrame(events, columns=[c.split()[0] for c in EVENT_SCHEMA.split(",")])
             table["mmsi"] = key[0]
@@ -222,7 +222,7 @@ def make_tracker(zones: dict[str, list]):
 
 
 def read_positions(spark: SparkSession) -> DataFrame:
-    """Follow the folder of clean positions as an endless table."""
+    """Read the folder of clean positions as a stream."""
     schema = spark.read.parquet(INPUT).schema
     return spark.readStream.schema(schema).option("maxFilesPerTrigger", FILES_PER_BATCH).parquet(INPUT)
 

@@ -35,14 +35,20 @@ models:
           - relationships:
               arguments: {to: ref('dim_vessel'), field: mmsi}
       - name: arrived_at
-        description: Start of the first stop, at anchor or at the dock.
+        description: Start of the first stop, at anchor, adrift or at the dock.
         data_tests: [not_null]
       - name: docked_at
         description: First time docked. Empty if the ship has not docked.
       - name: departed_at
         description: End of the last stop so far. Empty if the ship is still stopped in the port.
-      - name: wait_hours
+      - name: anchor_hours
         description: Hours at anchor before the first docking. Waiting after a docking is not included.
+        data_tests: [not_null]
+      - name: drift_hours
+        description: Hours standing still at sea before the first docking, because the anchorage was full.
+        data_tests: [not_null]
+      - name: wait_hours
+        description: anchor_hours + drift_hours. Waiting beyond the reach of the data is not in it.
         data_tests:
           - not_null
           - between:
@@ -68,16 +74,41 @@ models:
       - name: snapshot_at
         data_tests: [not_null, unique]
       - name: ships_waiting
+        description: Stopped in the anchorage.
+        data_tests: [not_null]
+      - name: ships_drifting
+        description: Stopped at sea, outside the anchorage and away from other ports.
         data_tests: [not_null]
       - name: ships_docked
         data_tests: [not_null]
-      - name: ships_stopped_elsewhere
-        description: >
-          Slower than 1 knot outside both zones. Includes ships docked at other ports such as Port
-          Hueneme, so it is not a queue by itself.
+      - name: ships_at_other_ports
+        description: Stopped at Port Hueneme or the El Segundo oil moorings. Not part of the queue.
+        data_tests: [not_null]
       - name: ships_heard
         description: Ships that sent a position in the hour before. Near zero means a hole in the source data.
         data_tests: [not_null]
+
+  - name: fct_ship_track
+    description: >
+      The positions the dashboard map draws: cargo ships and tankers only, thinned to what the eye can
+      see. A moving ship keeps one position every 30 minutes, or every 10 minutes near the port. A
+      stopped ship keeps one every 6 hours. The first position of every stop is always kept.
+    data_tests:
+      - unique_together:
+          arguments:
+            columns: [mmsi, event_time]
+    columns:
+      - name: mmsi
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_vessel'), field: mmsi}
+      - name: event_time
+        data_tests: [not_null]
+      - name: activity
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [moving, anchorage, harbor, open sea, other port]
 
 unit_tests:
   - name: port_call_waits_docks_and_comes_back
@@ -92,15 +123,18 @@ unit_tests:
           - {settled_until: "2021-10-20 00:00:00"}
       - input: ref('int_stops')
         rows:
-          # Visit 1: 10 hours at anchor, docked 24 hours, back at anchor for 2 hours.
-          - {mmsi: 1, state: waiting, started_at: "2021-10-01 00:00:00", ended_at: "2021-10-01 10:00:00", saw_start: true}
-          - {mmsi: 1, state: docked, started_at: "2021-10-01 12:00:00", ended_at: "2021-10-02 12:00:00", saw_start: true}
-          - {mmsi: 1, state: waiting, started_at: "2021-10-02 14:00:00", ended_at: "2021-10-02 16:00:00", saw_start: true}
+          # Visit 1: 5 hours adrift, 10 hours at anchor, docked 24 hours, back at anchor for 2 hours.
+          - {mmsi: 1, state: offshore, place: open sea, started_at: "2021-09-30 18:00:00", ended_at: "2021-09-30 23:00:00", saw_start: true}
+          - {mmsi: 1, state: waiting, place: anchorage, started_at: "2021-10-01 00:00:00", ended_at: "2021-10-01 10:00:00", saw_start: true}
+          - {mmsi: 1, state: docked, place: harbor, started_at: "2021-10-01 12:00:00", ended_at: "2021-10-02 12:00:00", saw_start: true}
+          - {mmsi: 1, state: waiting, place: anchorage, started_at: "2021-10-02 14:00:00", ended_at: "2021-10-02 16:00:00", saw_start: true}
           # Visit 2, two weeks later: straight to the dock and still there.
-          - {mmsi: 1, state: docked, started_at: "2021-10-19 18:00:00", ended_at: null, saw_start: true}
+          - {mmsi: 1, state: docked, place: harbor, started_at: "2021-10-19 18:00:00", ended_at: null, saw_start: true}
+          # Drifted past a month earlier without visiting: not a port call.
+          - {mmsi: 1, state: offshore, place: open sea, started_at: "2021-08-20 00:00:00", ended_at: "2021-08-20 09:00:00", saw_start: true}
           # A small boat, not counted.
-          - {mmsi: 2, state: docked, started_at: "2021-10-01 00:00:00", ended_at: null, saw_start: true}
+          - {mmsi: 2, state: docked, place: harbor, started_at: "2021-10-01 00:00:00", ended_at: null, saw_start: true}
     expect:
       rows:
-        - {port_call_id: 1-2021-10-01, arrived_at: "2021-10-01 00:00:00", docked_at: "2021-10-01 12:00:00", departed_at: "2021-10-02 16:00:00", wait_hours: 10, berth_hours: 24, is_finished: true}
-        - {port_call_id: 1-2021-10-19, arrived_at: "2021-10-19 18:00:00", docked_at: "2021-10-19 18:00:00", departed_at: null, wait_hours: 0, berth_hours: 6, is_finished: false}
+        - {port_call_id: 1-2021-09-30, arrived_at: "2021-09-30 18:00:00", docked_at: "2021-10-01 12:00:00", departed_at: "2021-10-02 16:00:00", anchor_hours: 10, drift_hours: 5, wait_hours: 15, berth_hours: 24, is_finished: true}
+        - {port_call_id: 1-2021-10-19, arrived_at: "2021-10-19 18:00:00", docked_at: "2021-10-19 18:00:00", departed_at: null, anchor_hours: 0, drift_hours: 0, wait_hours: 0, berth_hours: 6, is_finished: false}

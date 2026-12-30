@@ -27,6 +27,7 @@ CHECKPOINT = "data/checkpoints/clean_positions"
 # How far behind the newest position a message may be and still be accepted. The producer
 # delays messages by up to 10 minutes, but the three partitions are also not read in step.
 # Measured on part of Oct 15 in batches of 1,000: 10 minutes lost 511 of 85,828, 30 lost none.
+# For replays of a week or more even 30 is not enough: run_period.py uses a single partition.
 WATERMARK = "30 minutes"
 MESSAGES_PER_BATCH = 50_000
 
@@ -40,7 +41,7 @@ REASONS = ["unreadable", "bad_ship_id", "bad_location", "future_time"]
 
 
 def read_topic(spark: SparkSession) -> DataFrame:
-    """Open the topic as an endless table: one row per message."""
+    """Read the topic as a stream, one row per message."""
     return (
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", BROKER)
@@ -102,8 +103,8 @@ def count_rows(pings: DataFrame) -> DataFrame:
 def drop_duplicates(pings: DataFrame) -> DataFrame:
     """Keep the first copy of each ship + second + place.
 
-    Spark has to remember what it has seen. The watermark lets it forget: anything older than
-    (newest time seen - 30 minutes) is cleared from memory, and a message that old is dropped.
+    The watermark limits how much Spark must remember. Anything older than (newest time seen
+    - 30 minutes) is cleared from memory, and a message that arrives that late is dropped.
     """
     return pings.withWatermark("event_time", WATERMARK).dropDuplicates(["mmsi", "event_time", "lat", "lon"])
 
@@ -124,7 +125,7 @@ def write(pings: DataFrame, catch_up: bool):
 
 
 def batch_counts(progress) -> dict[str, int]:
-    """Pull our counters out of Spark's report on one batch."""
+    """The counts of one batch, from Spark's progress report."""
     counts = dict.fromkeys(["read", *REASONS, "duplicates", "too_late"], 0)
     if "rows" in progress.observedMetrics:
         counts.update(progress.observedMetrics["rows"].asDict())

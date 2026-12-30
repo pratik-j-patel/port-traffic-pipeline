@@ -1,10 +1,20 @@
-# Only what the code uses today. Add a package in the step that first needs it.
-pandas==3.1.2
+# Spark is not listed: it runs in Docker (see docker/Dockerfile).
+
+# Notebooks
 jupyter==1.1.1
 matplotlib==3.11.2
+
+# Download, replay and load
+pandas==3.1.2
 pyarrow==27.0.0
 confluent-kafka==2.16.2
 snowflake-connector-python==5.4.0
 python-dotenv==1.2.5
+
+# Analysis tables
 dbt-core==1.12.8
 dbt-snowflake==1.12.6
+
+# Dashboard
+streamlit==1.59.1
+altair==6.4.0

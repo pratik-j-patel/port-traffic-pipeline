@@ -7,6 +7,8 @@ with periods as (
         mmsi,
         state,
         previous_state,
+        lat,
+        lon,
         started_at as period_start,
         lead(started_at) over (partition by mmsi order by started_at) as period_end
     from {{ ref('stg_state_changes') }}
@@ -42,7 +44,22 @@ select
     state,
     min(period_start) as started_at,
     case when count(period_end) = count(*) then max(period_end) end as ended_at,  -- empty: still going on
-    min_by(previous_state, period_start) <> 'unknown' as saw_start
+    min_by(previous_state, period_start) <> 'unknown' as saw_start,
+    min_by(lat, period_start) as lat,  -- where the stop began
+    min_by(lon, period_start) as lon,
+    case
+        when state = 'docked' then 'harbor'
+        when state = 'waiting' then 'anchorage'
+        -- Inside the breakwater, just north of the anchorage outline. Ships anchor there too.
+        when min_by(lat, period_start) between 33.739 and 33.775
+            and min_by(lon, period_start) between -118.18 and -118.09 then 'anchorage'
+        -- Two other places in the area where big ships stop on purpose. Rough boxes are enough.
+        when min_by(lat, period_start) between 34.05 and 34.25
+            and min_by(lon, period_start) between -119.35 and -119.10 then 'other port'  -- Port Hueneme
+        when min_by(lat, period_start) between 33.86 and 33.96
+            and min_by(lon, period_start) between -118.56 and -118.38 then 'other port'  -- El Segundo oil moorings
+        else 'open sea'
+    end as place
 from numbered
 where state <> 'moving'
 group by mmsi, state, stop_number

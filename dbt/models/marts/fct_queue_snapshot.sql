@@ -1,4 +1,4 @@
--- One row per hour: how many cargo ships and tankers were waiting, docked or standing still offshore.
+-- One row per hour: how many cargo ships and tankers were at anchor, drifting at sea or docked.
 
 with hours as (
     -- Every full hour in the settled data, also hours without any positions.
@@ -22,9 +22,10 @@ stopped as (
     -- A stop counts at every full hour between its start and its end.
     select
         hours.snapshot_at,
-        count(case when stops.state = 'waiting' then 1 end) as ships_waiting,
-        count(case when stops.state = 'docked' then 1 end) as ships_docked,
-        count(case when stops.state = 'offshore' then 1 end) as ships_stopped_elsewhere
+        count(case when stops.place = 'anchorage' then 1 end) as ships_waiting,
+        count(case when stops.place = 'open sea' then 1 end) as ships_drifting,
+        count(case when stops.place = 'harbor' then 1 end) as ships_docked,
+        count(case when stops.place = 'other port' then 1 end) as ships_at_other_ports
     from hours
     left join stops
         on stops.started_at <= hours.snapshot_at

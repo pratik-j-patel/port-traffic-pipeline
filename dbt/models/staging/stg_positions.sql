@@ -6,6 +6,7 @@ select
     lat,
     lon,
     sog as speed_knots,
+    heading as heading_degrees,
     vessel_name,
     imo,
     call_sign,

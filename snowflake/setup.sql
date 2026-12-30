@@ -1,4 +1,4 @@
--- One-time Snowflake setup. Run all of it in a Snowsight SQL worksheet, as ACCOUNTADMIN.
+-- One-time Snowflake setup, run in a Snowsight SQL worksheet as ACCOUNTADMIN.
 -- Running it again is safe: nothing that already exists is replaced.
 
 USE ROLE ACCOUNTADMIN;
@@ -14,7 +14,7 @@ CREATE RESOURCE MONITOR IF NOT EXISTS PROJECT2_MONTHLY WITH
         ON 90 PERCENT DO SUSPEND              -- let running queries finish, then stop
         ON 100 PERCENT DO SUSPEND_IMMEDIATE;  -- stop now
 
--- 2. The warehouse: the computer that runs the queries. It sleeps after a minute without work.
+-- 2. The warehouse that runs every query. It suspends itself after a minute without work.
 CREATE WAREHOUSE IF NOT EXISTS PORT_TRAFFIC_WH
     WAREHOUSE_SIZE = XSMALL
     AUTO_SUSPEND = 60
@@ -96,4 +96,4 @@ CREATE TABLE IF NOT EXISTS BAD_POSITIONS (
     loaded_at   TIMESTAMP_LTZ
 );
 
-SHOW TABLES IN SCHEMA PORT_TRAFFIC.RAW;  -- should list three tables
+SHOW TABLES IN SCHEMA PORT_TRAFFIC.RAW;  -- the three tables above (load_snowflake.py adds ZONES and RUN_LOG)

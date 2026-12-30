@@ -6,7 +6,7 @@ Run from the repo folder:
 
 Each day lands in data/bronze/date=YYYY-MM-DD/positions.parquet, and one line per day
 goes into data/manifest.csv (rows read, rows kept, ships, seconds).
-Days that are already saved are skipped, so a stopped run can simply be started again.
+Days that are already saved are skipped, so the same command continues a stopped run.
 """
 
 import sys
@@ -109,7 +109,7 @@ def process_day(d: date) -> bool:
 
 def main() -> None:
     first = date.fromisoformat(sys.argv[1])
-    last = date.fromisoformat(sys.argv[-1])  # same as first when only one date is given
+    last = date.fromisoformat(sys.argv[-1])  # the same argument when only one date is given
 
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
 

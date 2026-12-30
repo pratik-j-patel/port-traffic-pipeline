@@ -10,7 +10,8 @@ For each table:
     3. Copy    load them into the table in one command (COPY INTO).
     4. Check   compare row count, first time and last time with the files on the laptop.
 
-The zone outlines go into a small ZONES table, replaced on every run.
+The zone outlines go into a small ZONES table, and the counts written by run_period.py into RUN_LOG.
+Both are replaced on every run.
 
 Each row keeps the name of its file, so running the script twice does not load anything twice.
 """
@@ -30,6 +31,8 @@ from dotenv import load_dotenv
 REPO = Path(__file__).resolve().parent.parent
 SILVER = REPO / "data" / "silver"
 ZONES_FILE = REPO / "zones" / "zones.geojson"
+RUN_LOG_FILE = REPO / "data" / "checkpoints" / "run_log.jsonl"
+RUN_LOG_COLUMNS = ["first_day", "last_day", "sent", "duplicates", "bad_ship_id", "too_late", "saved", "seconds"]
 
 # Snowflake table -> (Spark output folder, part of it that belongs in the table)
 TABLES = {
@@ -125,6 +128,17 @@ def load_zones(cursor) -> None:
     print(f"ZONES: {len(rows)} zones")
 
 
+def load_run_log(cursor) -> None:
+    """Replace the RUN_LOG table with the counts of run_period.py: one row per week. Empty without them."""
+    lines = RUN_LOG_FILE.read_text().splitlines() if RUN_LOG_FILE.exists() else []
+    rows = [[json.loads(line)[name] for name in RUN_LOG_COLUMNS] for line in lines]
+    numbers = ", ".join(f"{name} INTEGER" for name in RUN_LOG_COLUMNS[2:])
+    cursor.execute(f"CREATE OR REPLACE TABLE RUN_LOG (first_day DATE, last_day DATE, {numbers})")
+    if rows:
+        cursor.executemany(f"INSERT INTO RUN_LOG VALUES ({', '.join(['%s'] * len(RUN_LOG_COLUMNS))})", rows)
+    print(f"RUN_LOG: {len(rows)} weeks")
+
+
 def measure_files(paths: list[Path]) -> tuple:
     """Row count, first time and last time, straight from the files."""
     rows, firsts, lasts = 0, [], []
@@ -177,6 +191,7 @@ def main() -> None:
             copy(cursor, table, new)
 
         load_zones(cursor)
+        load_run_log(cursor)
 
         results = [is_correct(cursor, table, finished[table]) for table in TABLES]
 
