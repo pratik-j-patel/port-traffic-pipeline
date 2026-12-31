@@ -2,7 +2,9 @@
 
 In late 2021, more than a hundred ships waited off Los Angeles and Long Beach for a place to unload. In December the queue seemed to vanish. This project replays the radio signals of those ships through a streaming pipeline, rebuilds the queue hour by hour, and shows what really happened to it.
 
-![Animated map of the ship queue on October 23, 2021: 50 ships at anchor, 43 drifting at sea](docs/dashboard_overflow.png)
+**[Open the live dashboard](https://la-ship-queue.streamlit.app)** (if it is asleep, one click wakes it up)
+
+[![Animated map of the ship queue on October 23, 2021: 50 ships at anchor, 43 drifting at sea](docs/dashboard_overflow.png)](https://la-ship-queue.streamlit.app)
 
 ## What the data shows
 
@@ -299,7 +301,7 @@ The check for doubled positions fails with 1,000 results and the tables built fr
 
 ### Dashboard
 
-The results behind the dashboard are saved in this repo, so it runs without Snowflake or any of the steps above:
+The dashboard is online at [la-ship-queue.streamlit.app](https://la-ship-queue.streamlit.app), hosted by Streamlit Community Cloud. The results behind the dashboard are saved in this repo, so it runs without Snowflake or any of the steps above:
 
 ```bash
 pip install -r dashboard/requirements.txt
