@@ -82,6 +82,17 @@ QUERIES = {
         from fct_ship_track
         order by mmsi, event_time
     """,
+    # Six numbers per day, and for every day the three days that looked most like it.
+    "day_profile": """
+        select day, at_anchor, drifting_near, drifting_far, docked, moving_near, moving_far
+        from fct_day_profile
+        order by day
+    """,
+    "similar_days": """
+        select day, match_number, similar_day, distance, closer_than
+        from fct_similar_days
+        order by day, match_number
+    """,
     "vessels": """
         select mmsi, vessel_name, category, length_m, width_m
         from dim_vessel
@@ -95,6 +106,17 @@ QUERIES = {
 def read(name: str) -> pd.DataFrame:
     """One saved result."""
     return pd.read_parquet(SAVED / f"{name}.parquet")
+
+
+def ships_at_noon(day: pd.Timestamp) -> pd.DataFrame:
+    """Where every ship was at 12:00 UTC on a day: its last known position before that."""
+    noon = day + pd.Timedelta(hours=12)
+    track = read("ship_track")
+    recent = track[track["event_time"].between(noon - pd.Timedelta(hours=6), noon)]
+    last = recent.sort_values("event_time").drop_duplicates("mmsi", keep="last")
+    # A stopped ship keeps one position every 6 hours. A moving one that is silent for an hour has left.
+    gone = (last["activity"] == "moving") & (last["event_time"] < noon - pd.Timedelta(hours=1))
+    return last.loc[~gone & (last["activity"] != "other port"), ["lat", "lon", "activity"]].astype({"lat": float, "lon": float})
 
 
 def save_all() -> None:

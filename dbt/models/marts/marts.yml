@@ -110,6 +110,60 @@ models:
               arguments:
                 values: [moving, anchorage, harbor, open sea, other port]
 
+  - name: fct_day_profile
+    description: >
+      One row per day with six numbers that describe it, each the average over the hours of that day.
+      Days with more than six hours missing from the source are left out.
+    columns:
+      - name: day
+        data_tests: [not_null, unique]
+      - name: hours_used
+        description: Hours with data. The averages use only these.
+      - name: at_anchor
+        data_tests: [not_null]
+      - name: drifting_near
+        description: Standing still at sea, within 40 nautical miles of the port.
+        data_tests: [not_null]
+      - name: drifting_far
+        description: Standing still at sea, farther out.
+        data_tests: [not_null]
+      - name: docked
+        data_tests: [not_null]
+      - name: moving_near
+        description: Under way within 40 nautical miles of the port.
+        data_tests: [not_null]
+      - name: moving_far
+        description: Under way farther out.
+        data_tests: [not_null]
+      - name: day_vector
+        description: The six numbers as standard deviations from an average day, in Snowflake's VECTOR type.
+        data_tests: [not_null]
+
+  - name: fct_similar_days
+    description: >
+      For every day, the three days that looked most like it (match_number 1 is the closest). Days
+      within a week of the chosen day do not count, and the three come from different calendar weeks.
+    data_tests:
+      - unique_together:
+          arguments:
+            columns: [day, match_number]
+    columns:
+      - name: similar_day
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('fct_day_profile'), field: day}
+      - name: distance
+        description: Distance between the two vectors. 0 would be the same day; an average pair is about 3.
+        data_tests:
+          - between:
+              arguments: {low: 0}
+      - name: closer_than
+        description: Share of all pairs of days that are less alike than this pair.
+        data_tests:
+          - between:
+              arguments: {low: 0, high: 1}
+
 unit_tests:
   - name: port_call_waits_docks_and_comes_back
     model: fct_port_call

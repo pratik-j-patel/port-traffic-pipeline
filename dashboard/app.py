@@ -57,6 +57,50 @@ def median_days(calls: pd.DataFrame, first: str, last: str) -> float:
     return large.loc[large["docked_at"].between(first, last), "wait_hours"].median() / 24
 
 
+DAY_NUMBERS = {  # the columns of day_profile, as shown on the page
+    "at_anchor": "At anchor", "drifting_near": "Drifting near the port", "drifting_far": "Drifting far out",
+    "docked": "Docked", "moving_near": "Moving near the port", "moving_far": "Moving far out",
+}
+
+
+def match_words(closer_than: float) -> str:
+    """How alike two days are, compared with all other pairs of days."""
+    if closer_than >= 0.9:
+        return "close match"
+    return "fair match" if closer_than >= 0.7 else "weak match"
+
+
+@st.fragment  # picking a day redraws only this part of the page, not the big map
+def similar_days_section() -> None:
+    """Pick a day, see the three days that looked most like it."""
+    profile = data.read("day_profile").assign(day=lambda t: pd.to_datetime(t["day"])).set_index("day")
+    matches = data.read("similar_days").assign(similar_day=lambda t: pd.to_datetime(t["similar_day"]))
+
+    picked = st.date_input("Pick a day", pd.Timestamp("2021-11-16"), width=220,
+                           min_value=profile.index.min(), max_value=profile.index.max())
+    day = pd.Timestamp(picked)
+    if day not in profile.index:
+        st.info(f"NOAA's files miss too many hours of {day:%B} {day.day}. Please pick another day.")
+        return
+
+    found = matches[pd.to_datetime(matches["day"]) == day].sort_values("match_number")
+    days = [day, *found["similar_day"]]
+    notes = ["the day you picked", *found["closer_than"].map(match_words)]
+    coast = json.loads((MAP_FOLDER / "coast.json").read_text())
+    for column, each, note in zip(st.columns(4), days, notes):
+        column.altair_chart(charts.day_map(data.ships_at_noon(each), coast, f"{each:%B} {each.day}", note), theme=None)
+
+    table = profile.loc[days, list(DAY_NUMBERS)].round().astype(int).rename(columns=DAY_NUMBERS)
+    table.index = [f"{each:%b} {each.day}" for each in days]
+    st.table(table.T)
+    if found["closer_than"].iloc[0] < 0.7:
+        st.markdown("**No other day in these five months looked much like this one.**")
+    st.caption(
+        "Ships in an average hour of each day. The maps show 12:00 UTC: yellow is at anchor, pink drifting, gray docked, blue moving. "
+        "Days within a week of the picked one are left out, because neighboring days always look alike."
+    )
+
+
 st.set_page_config("The queue that seemed to vanish", "🚢", layout="wide")
 st.html("""<style>
     .block-container { max-width: 1240px; padding-top: 3rem; }
@@ -129,6 +173,13 @@ st.altair_chart(charts.drift_maps(data.read("drifting_spots"), json.loads((MAP_F
 
 st.header("The longest waits", divider="gray")
 st.altair_chart(charts.longest_waits(calls), theme=None)
+
+st.header("Find days like this one", divider="gray")
+st.markdown(
+    "Each day is described by six numbers, such as ships at anchor and ships drifting. The search finds the days whose numbers are closest. "
+    "**Try December 14, the day of the storm.**"
+)
+similar_days_section()
 
 st.header("How it works", divider="gray")
 st.markdown(

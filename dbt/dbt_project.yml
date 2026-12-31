@@ -11,6 +11,12 @@ vars:
   # Longer than the longest hole in NOAA's data (30 hours), so a hole does not split a visit.
   same_visit_hours: 36
 
+  # "Near the port" when comparing days: 40 nautical miles, the limit the official queue count uses too.
+  near_port_km: 74
+
+  # A match within this many days of the chosen day is too easy, and is not shown.
+  days_too_close: 7
+
 models:
   port_traffic:
     +materialized: table

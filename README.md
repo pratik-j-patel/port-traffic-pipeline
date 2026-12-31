@@ -13,6 +13,8 @@ In late 2021, more than a hundred ships waited off Los Angeles and Long Beach fo
 - **Then the problem seemed solved.** The typical wait of a large cargo ship before docking fell from 11 days in November to almost nothing in late December.
 - **It was not.** The [official count](https://www.freightwaves.com/?p=388398) of waiting container ships kept rising, to a record 105 on January 6. They were waiting too far out for this data to see. The dashboard shows both side by side.
 
+The dashboard can also [find days that looked alike](#find-similar-days): pick a date and it shows the three days most like it.
+
 ## How it works
 
 ```mermaid
@@ -36,7 +38,7 @@ The positions are recorded, not live, because no free live feed was available fo
 | Track | [`scripts/track_ships.py`](scripts/track_ships.py) | Spark job with memory per ship: moving, waiting, docked, offshore or unknown |
 | Run it all | [`scripts/run_period.py`](scripts/run_period.py) | runs the three steps above for the whole period, week by week |
 | Load | [`scripts/load_snowflake.py`](scripts/load_snowflake.py) | copies the results into Snowflake and checks that nothing is missing |
-| Model | [`dbt/`](dbt) | builds the queue per hour and the port visits, with 48 tests |
+| Model | [`dbt/`](dbt) | builds the queue per hour and the port visits, with 64 tests, and finds similar days |
 | Show | [`dashboard/`](dashboard) | animated map and charts |
 
 For August 2 to December 31, 2021, that is 65.3 million messages in (5% of them duplicates added on purpose), 62.1 million clean positions, and 1,683 port visits.
@@ -273,6 +275,8 @@ dbt signs in with the same key file and `.env` as the load script. It must be ru
 | `dim_zone` | zone, with its outline |
 | `fct_port_call` | visit of a cargo ship or tanker: arrived, docked, departed, hours at anchor, hours adrift, hours docked |
 | `fct_queue_snapshot` | hour: how many cargo ships and tankers were at anchor, drifting at sea or docked |
+| `fct_day_profile` | day: six numbers that describe it, also stored as a vector |
+| `fct_similar_days` | day and one of the three days most like it |
 | `fct_ship_track` | position the dashboard map draws: a thinned copy of `stg_positions` with what the ship was doing |
 
 - **Drifting counts as waiting.** The anchorage was full at about 50 ships, and the rest of the queue stood still at sea. Stops at Port Hueneme and the El Segundo oil moorings are left out, because those ships are not in this queue.
@@ -285,9 +289,26 @@ dbt signs in with the same key file and `.env` as the load script. It must be ru
 
 For August 2 to December 31, the tables hold about 62 million positions, 1,683 port calls (1,345 of them reached a dock, and 1,491 have an arrival that is in the data) and 345,442 positions for the map. The most ships waiting at one time was 113, on November 16.
 
+#### Find similar days
+
+Which other days looked like November 16? This is a vector search: each day becomes a short list of numbers (a vector), and the closest lists are the most similar days.
+
+1. `fct_day_profile` describes each day with six averages: ships at anchor, drifting near the port, drifting far out, docked, moving near the port and moving far out. "Near" is within 40 nautical miles.
+2. Each number is turned into "how far from an average day", in standard deviations, so that no number counts more just because it varies more. The six results are stored in one column of Snowflake's `VECTOR` type.
+3. `fct_similar_days` compares every pair of days with `VECTOR_L2_DISTANCE` and keeps the three closest for each day.
+
+- **The numbers are chosen, not learned.** No AI model makes these vectors. Six known numbers can be checked and explained, which text-style embeddings of a day could not.
+- **Neighboring days do not count.** Yesterday always looks like today, so days within a week are skipped, and the three matches come from different calendar weeks.
+- **Weak matches are labeled.** There is always a closest day, even for a day like no other. Each match is compared with all pairs of days: the closest 10% are called close, the next 20% fair, and the rest weak. For the storm of December 14, only one of the three matches is better than weak.
+- **Four days are left out:** October 8, October 14, November 28 and November 29 miss more than six hours of data.
+- **No separate vector database.** Comparing 147 days with each other takes about 21,000 distances, which Snowflake does at once. A tool such as Qdrant, with an index that avoids comparing everything, starts to pay off at a much larger scale.
+- **It describes, it does not predict.** Days that look alike did not reliably continue alike.
+
+One of the tests works out every distance again with plain arithmetic and compares it with Snowflake's answer.
+
 #### Tests
 
-`dbt build` runs 46 checks on the data and 2 on the logic. The logic checks feed made-up voyages to a model and compare the result with a known answer. If a check fails, dbt stops and does not rebuild the tables that depend on it, so they keep their last good contents.
+`dbt build` runs 62 checks on the data and 2 on the logic. The logic checks feed made-up voyages to a model and compare the result with a known answer. If a check fails, dbt stops and does not rebuild the tables that depend on it, so they keep their last good contents.
 
 To see that happen, plant a fault in Snowsight and build again:
 

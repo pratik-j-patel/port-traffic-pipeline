@@ -92,27 +92,51 @@ def docked_chart(hours: pd.DataFrame) -> alt.Chart:
     return styled(chart)
 
 
-def drift_maps(spots: pd.DataFrame, coast: dict) -> alt.Chart:
-    """Where ships stood still at sea, one small map per month."""
+MAP_WIDTH, MAP_HEIGHT = 255, 215
+MAP_VIEW = dict(type="mercator", scale=1800, center=[-120.9, 32.55], translate=[MAP_WIDTH / 2, MAP_HEIGHT / 2])
+
+
+def small_map(dots: alt.Chart, coast: dict, title: alt.Title) -> alt.LayerChart:
+    """Dots on top of the coastline."""
     land = alt.Data(
         values=[{"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": rings[:1]}}
                 for rings in coast["far"]]
     )
-    size, height, months = 255, 215, ["September", "October", "November", "December"]
-    view = dict(type="mercator", scale=1800, center=[-120.9, 32.55], translate=[size / 2, height / 2])
+    base = alt.Chart(land).mark_geoshape(fill="#16263a", stroke="#35597a", strokeWidth=0.6, clip=True)
+    return (base + dots).project(**MAP_VIEW).properties(width=MAP_WIDTH, height=MAP_HEIGHT, title=title)
+
+
+def drift_maps(spots: pd.DataFrame, coast: dict) -> alt.Chart:
+    """Where ships stood still at sea, one small map per month."""
     spots = spots.assign(month=spots["event_time"].dt.month_name(), day=spots["event_time"].dt.floor("D"))
     spots = spots.drop_duplicates(["mmsi", "day"])  # one point per ship per day
     panels = []
-    for month in months:
+    for month in ["September", "October", "November", "December"]:
         points = spots.loc[spots["month"] == month, ["lat", "lon"]].round(3)
-        base = alt.Chart(land).mark_geoshape(fill="#16263a", stroke="#35597a", strokeWidth=0.6, clip=True)
         dots = alt.Chart(points).mark_circle(color=DRIFTING, size=9, opacity=0.45, clip=True).encode(
             longitude="lon:Q", latitude="lat:Q"
         )
         title = alt.Title(month, subtitle=f"{len(points):,} ship-days", color=INK, subtitleColor=MUTED, anchor="start")
-        panels.append((base + dots).project(**view).properties(width=size, height=height, title=title))
+        panels.append(small_map(dots, coast, title))
     return (
         alt.concat(*panels, columns=4, spacing=18)
+        .configure_view(stroke=GRID, fill="#081322")
+        .properties(background="transparent")
+    )
+
+
+def day_map(ships: pd.DataFrame, coast: dict, title: str, subtitle: str) -> alt.Chart:
+    """Every ship at noon on one day, in the colors of the animated map."""
+    kinds = {"anchorage": "At anchor", "open sea": "Drifting at sea", "harbor": "Docked", "moving": "Moving"}
+    points = ships.assign(kind=ships["activity"].map(kinds)).round(3)
+    dots = alt.Chart(points).mark_circle(size=16, opacity=0.8, clip=True).encode(
+        longitude="lon:Q", latitude="lat:Q",
+        color=alt.Color("kind:N", legend=None,
+                        scale=alt.Scale(domain=list(kinds.values()), range=[ANCHORED, DRIFTING, "#aab8c8", "#338ced"])),
+    )
+    title = alt.Title(title, subtitle=subtitle, color=INK, subtitleColor=MUTED, anchor="start")
+    return (
+        small_map(dots, coast, title)
         .configure_view(stroke=GRID, fill="#081322")
         .properties(background="transparent")
     )
