@@ -169,7 +169,9 @@ with right:
 
 st.header("Where the overflow went", divider="gray")
 st.markdown("The anchorage filled up at about 50 ships. The others had to drift at sea, first near the port, and by December much farther out. Each dot is one ship on one day.")
-st.altair_chart(charts.drift_maps(data.read("drifting_spots"), json.loads((MAP_FOLDER / "coast.json").read_text())), theme=None)
+months = charts.drift_maps(data.read("drifting_spots"), json.loads((MAP_FOLDER / "coast.json").read_text()))
+for column, month in zip(st.columns(4), months):
+    column.altair_chart(month, theme=None)
 
 st.header("The longest waits", divider="gray")
 st.altair_chart(charts.longest_waits(calls), theme=None)
